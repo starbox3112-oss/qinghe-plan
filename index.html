@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#174633">
+<title>青禾食品年度工作計畫</title>
+<style>
+:root{color-scheme:light;--ink:#1c3429;--muted:#52665c;--green:#174633;--line:#d8e2db;--paper:#f5f8f4}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,"Microsoft JhengHei",sans-serif}
+header{background:var(--green);color:#fff;padding:20px max(18px,calc((100vw - 760px)/2))}header p{margin:0;font-size:.85rem;color:#d8eddf}h1{font-size:1.35rem;margin:2px 0 0}
+main{max-width:790px;margin:auto;padding:20px 16px calc(98px + env(safe-area-inset-bottom))}h2{margin:0 0 12px;font-size:1.35rem}h3{font-size:1.05rem;margin:0 0 7px}p{margin:7px 0}small,.muted{color:var(--muted)}.card{padding:16px;background:#fff;border:1px solid var(--line);border-radius:13px;margin:12px 0;overflow-wrap:anywhere}.meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:7px}.pill{background:#e4f0e8;color:#174633;border-radius:20px;padding:2px 9px;font-size:.82rem}.late{background:#fae7e4;color:#8a342e}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;background:#fff;border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom));z-index:1}nav button{flex:1;max-width:190px;font-size:.88rem;background:transparent;color:var(--green);padding:10px 3px;border:0}nav button[aria-current=page]{background:#e4f0e8;font-weight:700}
+button,input,select{font:inherit}button{cursor:pointer;border-radius:8px;border:1px solid var(--green);padding:8px 13px;background:var(--green);color:white}button.secondary{background:white;color:var(--green)}button:disabled{opacity:.55;cursor:wait}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+label{display:block;font-weight:600;margin:12px 0 4px}input,select{width:100%;background:white;border:1px solid #a4b8ab;color:var(--ink);padding:9px;border-radius:7px}progress{width:100%;accent-color:#308453}summary{cursor:pointer;font-weight:700}.notice{white-space:pre-wrap;margin-bottom:12px}.error{color:#912f28}form button{margin-top:12px}.group{margin-top:22px}
+</style>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+</head>
+<body>
+<header><p>青禾食品</p><h1>2027 年度工作計畫</h1></header>
+<main>
+  <div id="notice" class="notice" role="status" aria-live="polite"></div>
+  <section id="content" aria-busy="true"><p>正在連線到 LINE…</p></section>
+</main>
+<nav aria-label="工作計畫頁面"></nav>
+<script>
+'use strict';
+const LIFF_ID = '2012897972-LSSORNXG';
+const API_URL = 'https://script.google.com/macros/s/AKfycbyYATA6-spe6edfut6bC16EXldgQxYjx9jmVrxfP-GwIXjl4w47UV1KMv1_7w_83POl/exec';
+const pages = {tasks:'我的任務',report:'回報進度',overview:'進度總覽',bind:'綁定身分'};
+const statuses = ['未開始','進行中','已完成','延誤'];
+const section = document.querySelector('#content');
+const notice = document.querySelector('#notice');
+const nav = document.querySelector('nav');
+const tabs = new Map();
+let identity;
+let renderVersion = 0;
+let ready = false;
+let preferredTask = '';
+const params = new URLSearchParams(location.search);
+const liffState = params.get('liff.state');
+const linkedView = liffState ? new URL(liffState,location.origin).searchParams.get('view') : null;
+let requested = params.get('view') || linkedView || 'tasks';
+if (!Object.hasOwn(pages,requested)) requested = 'tasks';
+
+function make(tag,value,className) {
+  const node=document.createElement(tag);
+  if(value!==undefined) node.textContent=String(value);
+  if(className) node.className=className;
+  return node;
+}
+function tell(message='',error=false) {
+  notice.textContent=message;
+  notice.classList.toggle('error',error);
+}
+function button(label,callback,secondary=false) {
+  const item=make('button',label,secondary?'secondary':'');
+  item.type='button';
+  item.addEventListener('click',callback);
+  return item;
+}
+function field(form,label,element) {
+  element.id='field-'+label;
+  const text=make('label',label);
+  text.htmlFor=element.id;
+  form.append(text,element);
+  return element;
+}
+function select(options) {
+  const input=make('select');
+  for(const [value,label] of options) {
+    const item=make('option',label);
+    item.value=value;
+    input.append(item);
+  }
+  return input;
+}
+async function api(action,fields={}) {
+  const token=liff.getIDToken();
+  if(!token) throw Error('無法取得 LINE 身分。請從 LINE 重新開啟。');
+  const url=new URL(API_URL);
+  url.search=new URLSearchParams({action,id_token:token,...fields});
+  let response;
+  try {
+    response=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+  } catch {
+    throw Error('無法連線到工作計畫服務，請稍後再試。');
+  }
+  if(!response.ok) throw Error('工作計畫服務暫時無法使用。');
+  const result=await response.json();
+  if(!result.ok) throw Error(result.error||'工作計畫服務回傳錯誤。');
+  return result;
+}
+async function run(control,work) {
+  if(control.disabled) return;
+  control.disabled=true;
+  tell();
+  try { await work(); } catch(error) { tell(error.message,true); }
+  finally { control.disabled=false; }
+}
+function submit(form,label,work) {
+  const control=make('button',label);
+  control.type='submit';
+  form.append(control);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    run(control,work);
+  });
+}
+function show(view) {
+  requested=Object.hasOwn(pages,view)?view:'tasks';
+  const url=new URL(location.href);
+  url.searchParams.set('view',requested);
+  history.replaceState(null,'',url);
+  return render();
+}
+for(const [key,name] of Object.entries(pages)) {
+  const item=button(name,()=>show(key));
+  tabs.set(key,item);
+  item.disabled=true;
+  nav.append(item);
+}
+function title(page) {
+  section.replaceChildren(make('h2',pages[page]));
+  if(identity?.actor) section.append(make('p',[identity.actor.name,identity.actor.department].filter(Boolean).join('｜'),'muted'));
+}
+function binding() {
+  const actor=identity.actor;
+  if(actor) section.append(make('p','目前已綁定為 '+actor.name+'。'));
+  else section.append(make('p','請向管理者取得個人綁定碼，再選擇自己的姓名。'));
+  const form=make('form',undefined,'card');
+  const options=identity.names.filter(person=>!person.bound||person.id===actor?.id);
+  const person=field(form,'姓名',select([['','請選擇姓名'],...options.map(n=>[n.id,n.name+'｜'+n.role+'｜'+n.department])]));
+  person.required=true;
+  if(actor) person.value=actor.id;
+  const code=field(form,'個人綁定碼',make('input'));
+  code.type='password'; code.required=true; code.autocomplete='off'; code.spellcheck=false;
+  submit(form,actor?'更新綁定':'確認綁定',async()=>{
+    await api('bind',{personId:person.value,code:code.value.trim()});
+    code.value='';
+    identity=await api('names');
+    await show(requested==='bind'?'tasks':requested);
+    tell('身分綁定完成。');
+  });
+  section.append(form);
+}
+function taipeiToday() {
+  return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).replaceAll('-','/');
+}
+function taskCard(task) {
+  const card=make('article',undefined,'card');
+  const meta=make('div',undefined,'meta');
+  meta.append(make('span',task.id+' · '+task.goal,'muted'),make('span',task.status,'pill'));
+  if(task.due<taipeiToday()&&task.status!=='已完成') meta.append(make('span','逾期','pill late'));
+  card.append(meta,make('h3',task.title),make('p',task.start+' ～ '+task.due,'muted'),make('p','交付成果　'+task.delivery));
+  const bar=make('progress');
+  bar.max=100; bar.value=task.progress; bar.setAttribute('aria-label','任務完成度');
+  card.append(make('small','完成度 '+task.progress+'%'),bar);
+  return card;
+}
+function personal(tasks) {
+  if(!tasks.length) section.append(make('p','目前沒有分派給你的任務。'));
+  for(const task of tasks) {
+    const card=taskCard(task);
+    const actions=make('div',undefined,'actions');
+    if(task.status!=='已完成') {
+      for(const status of ['進行中','已完成']) {
+        if(status===task.status)continue;
+        const control=button('標記'+status,()=>run(control,async()=>{
+          await api('update',{id:task.id,status});
+          await render();
+          tell(task.id+' 已更新。');
+        }),status==='進行中');
+        actions.append(control);
+      }
+    }
+    actions.append(button('回報進度',()=>{preferredTask=task.id;show('report');},true));
+    card.append(actions);
+    section.append(card);
+  }
+}
+function report(tasks) {
+  if(!tasks.length){section.append(make('p','目前沒有可回報的任務。'));return;}
+  const form=make('form',undefined,'card');
+  const task=field(form,'任務',select(tasks.map(t=>[t.id,t.id+' '+t.title])));
+  const progress=field(form,'完成度（%）',make('input'));
+  progress.type='number'; progress.min=0; progress.max=100; progress.step=1; progress.required=true;
+  const note=field(form,'執行備註',make('input'));
+  note.maxLength=240;
+  const updated=make('p',undefined,'muted');
+  form.append(updated);
+  function refresh() {
+    const item=tasks.find(t=>t.id===task.value);
+    progress.value=item.progress;
+    progress.min=item.status==='已完成'&&!identity.actor.admin?100:0;
+    note.value=item.note||'';
+    updated.textContent='最近回報：'+(item.updated||'尚無紀錄');
+  }
+  if(tasks.some(t=>t.id===preferredTask)) task.value=preferredTask;
+  task.addEventListener('change',refresh);
+  refresh();
+  submit(form,'儲存回報',async()=>{
+    preferredTask=task.value;
+    await api('update',{id:task.value,progress:progress.value,note:note.value});
+    await render();
+    tell(preferredTask+' 已儲存回報。');
+  });
+  section.append(form);
+}
+function overview(data) {
+  const {tasks,goals,quarters}=data;
+  const today=taipeiToday();
+  const departments=new Map();
+  for(const person of identity.names){
+    if(!departments.has(person.department))departments.set(person.department,[]);
+    departments.get(person.department).push(person);
+  }
+  const dep=make('div',undefined,'card');
+  dep.append(make('h3','各部門任務'));
+  for(const [name,people] of departments.entries()){
+    const ids=new Set(people.map(p=>p.id));
+    const list=tasks.filter(t=>ids.has(t.personId));
+    dep.append(make('p',name+'｜已完成 '+list.filter(t=>t.status==='已完成').length+'／'+list.length));
+  }
+  section.append(dep);
+  for(const goal of [...new Set(goals.map(r=>r[0]))]){
+    const rows=goals.filter(r=>r[0]===goal);
+    const list=tasks.filter(t=>t.goal===goal);
+    const card=make('article',undefined,'card');
+    const count=list.length;
+    const avg=count?Math.round(list.reduce((sum,t)=>sum+t.progress,0)/count)+'%':'待確認';
+    card.append(make('h3',goal+' '+rows[0][1]),make('p','任務平均完成度 '+avg+'｜已完成 '+list.filter(t=>t.status==='已完成').length+'／'+count));
+    const kr=make('details');
+    kr.append(make('summary','關鍵結果與驗收'));
+    rows.forEach(r=>kr.append(make('p',r[2]+'｜'+r[3]+'｜確認人：'+r[4]+'｜期限：'+r[5]+'｜實績：待確認')));
+    const checkpoint=quarters.find(r=>r[0]===goal);
+    if(checkpoint){
+      const group=make('details');
+      group.append(make('summary','季度檢查點'));
+      checkpoint.slice(1).forEach((text,i)=>group.append(make('p','第 '+(i+1)+' 季｜'+text)));
+      card.append(group);
+    }
+    card.append(kr);
+    section.append(card);
+  }
+  const upcoming=new Date(Date.parse(today.replaceAll('/','-')+'T00:00:00Z')+7*86400000).toISOString().slice(0,10).replaceAll('-','/');
+  const pending=tasks.filter(t=>t.status!=='已完成'&&t.due&&t.due<=upcoming);
+  const risks=make('article',undefined,'card');
+  risks.append(make('h3','七天內到期與逾期'));
+  if(!pending.length)risks.append(make('p','目前無待處理任務。'));
+  pending.forEach(t=>risks.append(make('p',(t.due<today?'逾期｜':'到期｜')+t.id+' '+t.title+'｜'+t.owner+'｜'+t.due)));
+  section.append(risks,make('h3','任務管理','group'));
+  for(const task of tasks){
+    const detail=make('details',undefined,'card');
+    detail.append(make('summary',task.id+' '+task.title+' · '+task.owner+' · '+task.status));
+    const form=make('form');
+    const progress=field(form,'完成度 '+task.id,make('input'));
+    progress.type='number';progress.min=0;progress.max=100;progress.step=1;progress.required=true;progress.value=task.progress;
+    const status=field(form,'狀態 '+task.id,select(statuses.map(s=>[s,s])));status.value=task.status;
+    const due=field(form,'截止日 '+task.id,make('input'));
+    due.type='date';due.required=true;due.value=task.due.replaceAll('/','-');
+    submit(form,'儲存任務調整',async()=>{
+      if(status.value!=='已完成'&&Number(progress.value)===100)throw Error('重開任務時，請將完成度調整為低於 100%。');
+      await api('update',{id:task.id,status:status.value,progress:progress.value,due:due.value.replaceAll('-','/')});
+      await render();
+      tell(task.id+' 已更新。');
+    });
+    detail.append(form);
+    section.append(detail);
+  }
+}
+async function render() {
+  if(!ready)return;
+  const version=++renderVersion;
+  const page=identity.actor?requested:'bind';
+  for(const [key,item] of tabs){
+    item.removeAttribute('aria-current');
+    if(key===page)item.setAttribute('aria-current','page');
+  }
+  tell(!identity.actor&&requested!=='bind'?'請先完成身分綁定。':'');
+  title(page);
+  section.setAttribute('aria-busy','false');
+  if(page==='bind'){binding();return;}
+  if(page==='overview'&&!identity.actor.admin){section.append(make('p','進度總覽限管理者使用。'));return;}
+  section.setAttribute('aria-busy','true');
+  section.append(make('p','正在載入…'));
+  try {
+    const data=await api(page==='overview'?'overview':'me');
+    if(version!==renderVersion)return;
+    title(page);
+    if(page==='tasks')personal(data.tasks);
+    if(page==='report')report(data.tasks);
+    if(page==='overview')overview(data);
+  } catch(error){
+    if(version!==renderVersion)return;
+    title(page);
+    tell(error.message,true);
+    section.append(button('重新載入',render));
+  } finally {
+    if(version===renderVersion)section.setAttribute('aria-busy','false');
+  }
+}
+window.addEventListener('DOMContentLoaded',async()=>{
+  try{
+    if(!window.liff)throw Error('LINE LIFF 尚未載入，請重新整理。');
+    await liff.init({liffId:LIFF_ID});
+    if(!liff.isLoggedIn()){
+      section.replaceChildren(make('h2','登入 LINE'),make('p','請登入 LINE 以查看你的工作計畫。'));
+      section.append(button('以 LINE 登入',()=>liff.login({redirectUri:new URL('?view='+requested,location.origin+location.pathname).href})));
+      section.setAttribute('aria-busy','false');
+      return;
+    }
+    identity=await api('names');
+    ready=true;
+    for(const item of tabs.values())item.disabled=false;
+    await render();
+  }catch(error){
+    tell(error.message,true);
+    section.setAttribute('aria-busy','false');
+    section.replaceChildren(button('重新載入',()=>location.reload()));
+  }
+});
+</script>
+</body>
+</html>
