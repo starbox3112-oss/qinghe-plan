@@ -29,7 +29,7 @@ label{display:block;font-weight:600;margin:12px 0 4px}input,select{width:100%;ba
 const LIFF_ID = '2012897972-LSSORNXG';
 const API_URL = 'https://script.google.com/macros/s/AKfycbyYATA6-spe6edfut6bC16EXldgQxYjx9jmVrxfP-GwIXjl4w47UV1KMv1_7w_83POl/exec';
 const pages = {tasks:'我的任務',report:'回報進度',overview:'進度總覽',bind:'綁定身分'};
-const statuses = ['未開始','進行中','已完成','延誤'];
+const statuses = ['未開始','進行中','已完成'];
 const section = document.querySelector('#content');
 const notice = document.querySelector('#notice');
 const nav = document.querySelector('nav');
@@ -127,21 +127,32 @@ function title(page) {
 }
 function binding() {
   const actor=identity.actor;
-  if(actor) section.append(make('p','目前已綁定為 '+actor.name+'。'));
-  else section.append(make('p','請向管理者取得個人綁定碼，再選擇自己的姓名。'));
+  if(actor) {
+    section.append(make('p','目前已綁定為 '+actor.name+'。'));
+    return;
+  }
+  if(identity.pending) {
+    section.append(make('p','已送出申請，請等待總經理核准。'),button('重新查詢',async event=>{
+      await run(event.currentTarget,async()=>{
+        identity=await api('names');
+        await show(identity.actor?'tasks':'bind');
+      });
+    }));
+    return;
+  }
+  section.append(make('p','請向管理者取得個人綁定碼，再選擇自己的姓名。'));
   const form=make('form',undefined,'card');
-  const options=identity.names.filter(person=>!person.bound||person.id===actor?.id);
+  const options=identity.names.filter(person=>!person.bound);
   const person=field(form,'姓名',select([['','請選擇姓名'],...options.map(n=>[n.id,n.name+'｜'+n.role+'｜'+n.department])]));
   person.required=true;
-  if(actor) person.value=actor.id;
   const code=field(form,'個人綁定碼',make('input'));
   code.type='password'; code.required=true; code.autocomplete='off'; code.spellcheck=false;
-  submit(form,actor?'更新綁定':'確認綁定',async()=>{
-    await api('bind',{personId:person.value,code:code.value.trim()});
+  submit(form,'送出綁定申請',async()=>{
+    const result=await api('bind',{personId:person.value,code:code.value.trim()});
     code.value='';
     identity=await api('names');
-    await show(requested==='bind'?'tasks':requested);
-    tell('身分綁定完成。');
+    await show(result.pending?'bind':'tasks');
+    tell(result.pending?'已送出申請。':'身分綁定完成。');
   });
   section.append(form);
 }
@@ -209,7 +220,23 @@ function report(tasks) {
   section.append(form);
 }
 function overview(data) {
-  const {tasks,goals,quarters}=data;
+  const {tasks,goals,quarters,requests=[]}=data;
+  const approvals=make('section',undefined,'card');
+  approvals.append(make('h3','待核准綁定'));
+  if(!requests.length) approvals.append(make('p','目前沒有待核准的申請。'));
+  for(const request of requests){
+    const row=make('div');
+    row.append(make('p',request.name+'｜'+request.requestedAt));
+    for(const [decision,label] of [['approve','核准'],['reject','退回']]){
+      row.append(button(label,event=>run(event.currentTarget,async()=>{
+        await api('decideBinding',{personId:request.id,decision});
+        await render();
+        tell(label+'完成。');
+      }),decision==='reject'));
+    }
+    approvals.append(row);
+  }
+  section.append(approvals);
   const today=taipeiToday();
   const departments=new Map();
   for(const person of identity.names){
