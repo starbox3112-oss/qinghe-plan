@@ -132,7 +132,7 @@ function binding() {
     return;
   }
   if(identity.pending) {
-    section.append(make('p','已送出申請，請等待總經理核准。'),button('重新查詢',async event=>{
+    section.append(make('p','已送出申請，請等待管理者核准。'),button('重新查詢',async event=>{
       await run(event.currentTarget,async()=>{
         identity=await api('names');
         await show(identity.actor?'tasks':'bind');
@@ -140,7 +140,7 @@ function binding() {
     }));
     return;
   }
-  section.append(make('p','請向管理者取得個人綁定碼，再選擇自己的姓名。'));
+  section.append(make('p','請取得個人綁定碼並選擇自己的姓名。第一位成功綁定者會成為管理者，後續申請須經核准。'));
   const form=make('form',undefined,'card');
   const options=identity.names.filter(person=>!person.bound);
   const person=field(form,'姓名',select([['','請選擇姓名'],...options.map(n=>[n.id,n.name+'｜'+n.role+'｜'+n.department])]));
